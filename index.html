@@ -529,16 +529,26 @@ async function abrirProducto(i){
   const bloq = () => apiPost({ action: 'bloquear', hoja: sucursal, codigo: p.codigo, usuario: user.usuario, nombre: user.nombre, sesion: SESION });
   clearInterval(latido);
   latido = setInterval(() => { if(prodActual === p) bloq().catch(()=>{}); }, 30000);
-  try{
-    const r = await bloq();
-    if(!r.ok && prodActual === p){
-      clearInterval(latido); prodActual = null;
-      $('modalProd').style.display = 'none';
-      avisoOcupado(r.nombre, false, r.mismoUsuario);
-    }
-  }catch(e){ /* sin conexión: el servidor igual valida al guardar */ }
+  // Solo se cierra si el servidor confirma que OTRA persona lo tiene abierto.
+  // Si fue un error momentáneo del servidor, la ficha sigue abierta y se reintenta.
+  for(let intento = 0; intento < 3 && prodActual === p; intento++){
+    try{
+      const r = await bloq();
+      if(r && r.ok) return;
+      if(r && r.ocupado){
+        if(prodActual === p){
+          clearInterval(latido); prodActual = null;
+          $('modalProd').style.display = 'none';
+          avisoOcupado(r.nombre, false, r.mismoUsuario);
+        }
+        return;
+      }
+    }catch(e){}
+    await new Promise(res => setTimeout(res, 1500));
+  }
 }
 function avisoOcupado(nombre, yo, mismoUsuario){
+  nombre = nombre || 'otro usuario';
   const quien = yo ? 'tú en otra pantalla' : mismoUsuario ? `${nombre} (en otra sesión)` : nombre;
   toast(`🔒 Este producto lo está revisando ${quien}`, 'err');
 }

@@ -361,7 +361,7 @@ async function revisarCambios(){
     locks = e.locks || [];
     const u = e.ultimo;
     if(u && u.ts > ultimoVisto){
-      if(ultimoVisto && u.sesion !== SESION && u.nombre) toast(`🔄 ${u.nombre} actualizó ${u.codigo}${u.hoja !== sucursal ? ' en ' + u.hoja : ''}`);
+      if(ultimoVisto && u.sesion !== SESION && u.nombre && puedeVer(u.hoja)) toast(`🔄 ${u.nombre} actualizó ${u.codigo}${u.hoja !== sucursal ? ' en ' + u.hoja : ''}`);
       ultimoVisto = u.ts;
     }
     if(datos && e.ver !== datos.ver){
@@ -421,7 +421,7 @@ $('fLogin').onsubmit = async e => {
   try{
     const j = await apiPost({ action: 'login', usuario: u, clave: c });
     if(!j.ok) return mostrarErrLogin(j.error || 'No se pudo iniciar sesión');
-    user = { usuario: j.usuario, nombre: j.nombre, rol: j.rol || '' };
+    user = { usuario: j.usuario, nombre: j.nombre, rol: j.rol || '', sucursales: j.sucursales || [] };
     LS.del('vv_user'); LS.set('vv_user', user, !$('lRec').checked);
     if(j.datos){ datos = j.datos; guardarDatos(); }
     $('lPass').value = '';
@@ -439,6 +439,32 @@ function entrar(recargar = true){
   $('hola').textContent = `Hola, ${pn.charAt(0).toUpperCase() + pn.slice(1)} 👋`;
   irInicio();
   if(recargar) cargarTodo(false);          // muestra lo guardado al instante y actualiza en segundo plano
+  actualizarPerfil();
+}
+
+/* ===== Sucursales permitidas según la pestaña USUARIOS (columna SUCURSAL) ===== */
+// Vacío o ROL ADMIN = todas. "MERCADO" coincide con "MERCADO COLÓN".
+function puedeVer(nombreSuc){
+  if(!user || user.rol === 'ADMIN') return true;
+  const l = user.sucursales || [];
+  if(!l.length) return true;
+  const n = norm(nombreSuc);
+  return l.some(x => { const v = norm(x); return n.includes(v) || v.includes(n); });
+}
+// Trae sucursal/rol/activo actuales (sin pedir contraseña) para aplicar cambios de la hoja
+async function actualizarPerfil(){
+  if(!user || !cfg.url) return;
+  try{
+    const r = await apiPost({ action: 'perfil', usuario: user.usuario });
+    if(r && r.inactivo){ LS.del('vv_user'); user = null; vista('vLogin'); return toast('Tu usuario está inactivo', 'err'); }
+    if(r && r.ok){
+      const antes = JSON.stringify([user.rol, user.sucursales]);
+      user.rol = r.rol || ''; user.sucursales = r.sucursales || []; user.nombre = r.nombre || user.nombre;
+      LS.set('vv_user', user, !localStorage.getItem('vv_user'));
+      $('mCfg').parentElement.style.display = user.rol === 'ADMIN' ? '' : 'none';
+      if(antes !== JSON.stringify([user.rol, user.sucursales])){ if(sucursal && !puedeVer(sucursal)) irInicio(); else if(!sucursal) pintarSucursales(); }
+    }
+  }catch(e){}
 }
 
 /* ================= MENÚ ================= */
@@ -463,7 +489,9 @@ function pintarSucursales(){
   if(!datos){ $('listaSuc').innerHTML = '<div class="suc"><div class="spin" style="margin:6px auto"></div></div>'; return; }
   $('ventanaTxt').textContent = datos.ventana ? `📅 Vencimientos de ${datos.ventana}` : 'Elige la sucursal que vas a verificar';
   if(!datos.sucursales.length){ $('listaSuc').innerHTML = '<div class="suc"><div class="x">No se encontraron hojas con la tabla de vencidos</div></div>'; return; }
-  $('listaSuc').innerHTML = datos.sucursales.map(s => {
+  const visibles = datos.sucursales.filter(s => puedeVer(s.nombre));
+  if(!visibles.length){ $('listaSuc').innerHTML = '<div class="suc"><div class="x">No tienes una sucursal asignada. Avisa al administrador.</div></div>'; return; }
+  $('listaSuc').innerHTML = visibles.map(s => {
     const hechos = s.total - s.pendientes, pct = s.total ? Math.round(hechos / s.total * 100) : 100;
     const listo = !s.pendientes;
     return `<div class="suc" data-s="${esc(s.nombre)}">
@@ -477,6 +505,7 @@ function pintarSucursales(){
 
 /* ================= PENDIENTES ================= */
 function abrirSucursal(s, refresco){
+  if(!puedeVer(s)) return irInicio();
   sucursal = s;
   const d = sucActual(); if(!d) return irInicio();
   productos = d.productos; total = d.total; pend = d.pendientes; ventanaTxt = d.ventana || datos.ventana || '';

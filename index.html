@@ -163,6 +163,15 @@
   .cat-item .cod{font-size:13px;font-weight:800;color:var(--teal)}
   .cat-item .nom{font-weight:800;font-size:15px;margin-top:2px}
   .cat-item .bar{font-size:12px;color:var(--muted);margin-top:2px}
+  .buscar .btn-scan{display:block;border:0;background:var(--azul);color:var(--lima);width:46px;height:40px;border-radius:12px;font-size:20px;flex:0 0 auto}
+  #scanner{position:fixed;inset:0;background:#000;z-index:70;display:none;flex-direction:column}
+  #scanner video,#qrReader{width:100%;height:100%;object-fit:cover}
+  #qrReader{display:none}
+  .frame{position:absolute;left:8%;right:8%;top:36%;height:20%;border:3px solid var(--lima);border-radius:14px;box-shadow:0 0 0 2000px rgba(0,0,0,.45)}
+  .frame::after{content:"";position:absolute;left:6%;right:6%;top:50%;height:2px;background:#ff4d4d;box-shadow:0 0 8px #ff4d4d;animation:linea 1.6s ease-in-out infinite}
+  @keyframes linea{0%,100%{transform:translateY(-26px)}50%{transform:translateY(26px)}}
+  .scan-top{position:absolute;top:0;left:0;right:0;padding:22px;color:#fff;text-align:center;font-weight:800;font-size:16px;background:linear-gradient(rgba(0,0,0,.6),transparent)}
+  .scan-close{position:absolute;bottom:calc(30px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);background:#fff;color:var(--azul);border:0;padding:15px 36px;border-radius:30px;font-weight:900;font-size:16px}
   .sel-prod{background:#f2f7f8;border-radius:14px;padding:12px 14px;margin-bottom:6px}
   .sel-prod .cod{font-weight:800;color:var(--teal);font-size:13px}
   .sel-prod b{display:block;font-size:16px;margin-top:2px}
@@ -276,6 +285,7 @@
       <div class="buscar" style="margin-bottom:8px">
         <span>🔍</span>
         <input id="aq" placeholder="Código, nombre o código de barras" autocomplete="off" autocapitalize="characters">
+        <button class="btn-scan" id="aScan" type="button" aria-label="Escanear código de barras">📷</button>
       </div>
       <div class="info"><span id="aInfo">Cargando catálogo…</span><button id="aRecargar">↻ Catálogo</button></div>
       <div id="aRes"></div>
@@ -301,6 +311,15 @@
       </div>
     </div>
   </div>
+</div>
+
+<!-- Escáner de código de barras -->
+<div id="scanner">
+  <video id="video" playsinline muted></video>
+  <div id="qrReader"></div>
+  <div class="frame" id="frame"></div>
+  <div class="scan-top">Apunta al código de barras de la viñeta</div>
+  <button class="scan-close" id="scanClose">Cancelar</button>
 </div>
 
 <!-- Configuración -->
@@ -763,6 +782,63 @@ function elegirCat(x){
   $('aPaso1').style.display = 'none'; $('aPaso2').style.display = 'block';
 }
 $('btnAgregar').onclick = abrirAgregar;
+
+/* ===== Escáner con la cámara ===== */
+let stream = null, detector = null, loopScan = null, h5 = null;
+const FORMATOS = ['ean_13','ean_8','upc_a','upc_e','code_128','code_39','code_93','itf','codabar'];
+async function abrirEscaner(){
+  $('scanner').style.display = 'flex';
+  try{
+    if('BarcodeDetector' in window){
+      const sop = await BarcodeDetector.getSupportedFormats();
+      detector = new BarcodeDetector({ formats: FORMATOS.filter(f => sop.includes(f)) });
+      $('video').style.display = ''; $('qrReader').style.display = 'none'; $('frame').style.display = '';
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+      $('video').srcObject = stream; await $('video').play();
+      const tick = async () => {
+        if(!stream) return;
+        try{ const r = await detector.detect($('video')); if(r.length) return leido(r[0].rawValue); }catch(e){}
+        loopScan = setTimeout(tick, 120);
+      };
+      tick();
+    } else {
+      await new Promise((ok, fail) => {
+        if(window.Html5Qrcode) return ok();
+        const sc = document.createElement('script');
+        sc.src = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js'; sc.onload = ok; sc.onerror = fail;
+        document.head.appendChild(sc);
+      });
+      $('video').style.display = 'none'; $('qrReader').style.display = 'block'; $('frame').style.display = 'none';
+      h5 = new Html5Qrcode('qrReader');
+      await h5.start({ facingMode: 'environment' }, { fps: 12, qrbox: { width: 280, height: 130 } }, txt => leido(txt));
+    }
+  }catch(err){
+    cerrarEscaner();
+    toast('No se pudo abrir la cámara. Revisa que la app tenga permiso de cámara.', 'err');
+  }
+}
+function cerrarEscaner(){
+  clearTimeout(loopScan);
+  if(stream){ stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if(h5){ const x = h5; h5 = null; x.stop().catch(()=>{}).finally(() => { try{ x.clear(); }catch(e){} }); }
+  $('scanner').style.display = 'none';
+}
+function leido(valor){
+  if($('scanner').style.display !== 'flex') return;
+  cerrarEscaner();
+  try{ if(navigator.vibrate) navigator.vibrate(80); }catch(e){}
+  const cod = String(valor).trim();
+  $('aq').value = cod;
+  if(!catalogo){ return buscarCat(); }
+  // Coincidencia exacta por código de barras (ignora ceros a la izquierda)
+  const limpio = x => String(x || '').replace(/^0+/, '');
+  const exactos = catalogo.items.filter(x => x.b && limpio(x.b) === limpio(cod));
+  if(exactos.length === 1){ toast('✓ ' + exactos[0].n); return elegirCat(exactos[0]); }
+  buscarCat();
+  if(!exactos.length && !catalogo.items.some(x => x.b && norm(x.b).includes(norm(cod)))) toast(`El código ${cod} no está en el catálogo OLIMPO`, 'err');
+}
+$('aScan').onclick = abrirEscaner;
+$('scanClose').onclick = cerrarEscaner;
 $('aq').oninput = buscarCat;
 $('aRecargar').onclick = () => cargarCatalogo(true);
 $('aCerrar1').onclick = () => $('modalAdd').style.display = 'none';

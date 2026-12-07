@@ -157,6 +157,16 @@
   .btn-cero.on{background:var(--rojo);color:#fff}
   .nota{font-size:13px;color:var(--muted);margin-top:6px;min-height:16px}
   .acciones{display:flex;gap:10px;position:sticky;bottom:-16px;background:#fff;padding:12px 0 4px}
+  .btn-agregar{width:100%;border:2px dashed var(--verde2);background:#f2faf5;color:var(--verde2);border-radius:16px;padding:14px;font-size:15px;font-weight:800;margin-bottom:10px}
+  .cat-item{border:2px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer}
+  .cat-item:active{border-color:var(--verde1)}
+  .cat-item .cod{font-size:13px;font-weight:800;color:var(--teal)}
+  .cat-item .nom{font-weight:800;font-size:15px;margin-top:2px}
+  .cat-item .bar{font-size:12px;color:var(--muted);margin-top:2px}
+  .sel-prod{background:#f2f7f8;border-radius:14px;padding:12px 14px;margin-bottom:6px}
+  .sel-prod .cod{font-weight:800;color:var(--teal);font-size:13px}
+  .sel-prod b{display:block;font-size:16px;margin-top:2px}
+  .aviso-v{font-size:13px;margin-top:6px;color:var(--muted)}
   .btn-gris{flex:1;border:0;border-radius:18px;padding:18px;font-size:16px;font-weight:800;background:#eef2f3;color:var(--azul)}
   .acciones .btn-verde{flex:2;width:auto}
   .invalid{border-color:var(--rojo)!important;animation:shake .3s}
@@ -218,6 +228,7 @@
         <input id="q" placeholder="Buscar por código o nombre" autocomplete="off" autocapitalize="characters">
         <button id="qClear" aria-label="Limpiar">✕</button>
       </div>
+      <button class="btn-agregar" id="btnAgregar">➕ Agregar producto que no está en la lista</button>
       <div class="info"><span id="infoTxt"></span><button id="btnRecargar">↻ Recargar</button></div>
       <div id="lista"></div>
     </section>
@@ -252,6 +263,42 @@
     <div class="acciones">
       <button class="btn-gris" id="mCancel">Cancelar</button>
       <button class="btn-verde" id="mSave">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- Agregar producto desde OLIMPO -->
+<div class="modal" id="modalAdd">
+  <div class="sheet">
+    <div class="asa"></div>
+    <div id="aPaso1">
+      <h3>➕ Agregar producto</h3>
+      <div class="buscar" style="margin-bottom:8px">
+        <span>🔍</span>
+        <input id="aq" placeholder="Código, nombre o código de barras" autocomplete="off" autocapitalize="characters">
+      </div>
+      <div class="info"><span id="aInfo">Cargando catálogo…</span><button id="aRecargar">↻ Catálogo</button></div>
+      <div id="aRes"></div>
+      <div class="acciones"><button class="btn-gris" id="aCerrar1">Cerrar</button></div>
+    </div>
+    <div id="aPaso2" style="display:none">
+      <h3>➕ Agregar a <span id="aSuc"></span></h3>
+      <div class="sel-prod"><div class="cod" id="aCod"></div><b id="aNom"></b><div class="aviso-v" id="aYa"></div></div>
+      <label>Fecha de vencimiento *</label>
+      <input class="campo" id="aFecha" type="month">
+      <div class="aviso-v" id="aFechaMsg"></div>
+      <label>Cantidad *</label>
+      <input class="campo" id="aCant" type="text" inputmode="decimal" autocomplete="off" placeholder="0">
+      <label>Lote de esta fecha *</label>
+      <input class="campo" id="aLote" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase">
+      <label>Proveedor (según viñeta)</label>
+      <input class="campo" id="aProv" list="dlProv" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase">
+      <label>Observaciones (opcional)</label>
+      <textarea id="aObs"></textarea>
+      <div class="acciones">
+        <button class="btn-gris" id="aAtras">Atrás</button>
+        <button class="btn-verde" id="aGuardar">Agregar</button>
+      </div>
     </div>
   </div>
 </div>
@@ -669,6 +716,88 @@ $('mSave').onclick = async () => {
   }catch(e){
     toast('No se pudo guardar. Revisa tu conexión e intenta de nuevo.', 'err');
   }finally{ btn.disabled = false; btn.textContent = 'Guardar'; }
+};
+
+/* ================= AGREGAR PRODUCTO (catálogo OLIMPO) ================= */
+let catalogo = LS.get('vv_cat', null), catSel = null;
+async function cargarCatalogo(forzar){
+  const viejo = !catalogo || (Date.now() - (catalogo.ts || 0)) > 6 * 3600 * 1000;
+  if(!forzar && !viejo){ $('aInfo').textContent = `${catalogo.items.length} productos en el catálogo`; return; }
+  $('aInfo').textContent = 'Cargando catálogo…';
+  try{
+    const j = await apiGet({ action: 'catalogo' });
+    catalogo = { ts: Date.now(), items: j.items };
+    LS.set('vv_cat', catalogo);
+    $('aInfo').textContent = `${j.items.length} productos en el catálogo`;
+    buscarCat();
+  }catch(e){
+    $('aInfo').textContent = catalogo ? `${catalogo.items.length} productos (sin conexión)` : 'No se pudo cargar el catálogo: ' + e.message;
+  }
+}
+function buscarCat(){
+  const q = norm($('aq').value.trim());
+  if(!catalogo){ $('aRes').innerHTML = ''; return; }
+  if(q.length < 2){ $('aRes').innerHTML = '<div class="vacio" style="padding:20px">Escribe al menos 2 letras o números</div>'; return; }
+  const r = catalogo.items.filter(x => norm(x.c).includes(q) || norm(x.n).includes(q) || (x.b && norm(x.b).includes(q)));
+  const ver = r.slice(0, 60);
+  $('aRes').innerHTML = ver.length ? ver.map((x, i) => `<div class="cat-item" data-i="${catalogo.items.indexOf(x)}"><div class="cod">${esc(x.c)}</div><div class="nom">${esc(x.n)}</div>${x.b ? `<div class="bar">▮▮ ${esc(x.b)}</div>` : ''}</div>`).join('')
+    + (r.length > 60 ? `<div class="mas">${r.length} resultados, sigue escribiendo para afinar</div>` : '')
+    : '<div class="vacio" style="padding:20px">No está en el catálogo OLIMPO</div>';
+  document.querySelectorAll('.cat-item').forEach(el => el.onclick = () => elegirCat(catalogo.items[+el.dataset.i]));
+}
+function abrirAgregar(){
+  $('aPaso1').style.display = 'block'; $('aPaso2').style.display = 'none';
+  $('aq').value = ''; $('aRes').innerHTML = '';
+  $('modalAdd').style.display = 'flex';
+  cargarCatalogo(false); buscarCat();
+  setTimeout(() => $('aq').focus(), 250);
+}
+function elegirCat(x){
+  catSel = x;
+  $('aSuc').textContent = sucursal;
+  $('aCod').textContent = x.c; $('aNom').textContent = x.n;
+  const ya = productos.find(p => norm(p.codigo) === norm(x.c));
+  $('aYa').textContent = ya ? `En la lista pendiente con: ${ya.fechas.map(f => f.fecha).join(', ')}` : '';
+  ['aFecha','aCant','aLote','aProv','aObs'].forEach(id => $(id).value = '');
+  $('aFechaMsg').textContent = ''; $('aLote').disabled = false;
+  $('aPaso1').style.display = 'none'; $('aPaso2').style.display = 'block';
+}
+$('btnAgregar').onclick = abrirAgregar;
+$('aq').oninput = buscarCat;
+$('aRecargar').onclick = () => cargarCatalogo(true);
+$('aCerrar1').onclick = () => $('modalAdd').style.display = 'none';
+$('aAtras').onclick = () => { $('aPaso2').style.display = 'none'; $('aPaso1').style.display = 'block'; };
+$('aFecha').oninput = () => {
+  const v = $('aFecha').value; if(!v) return $('aFechaMsg').textContent = '';
+  const [y, m] = v.split('-').map(Number), idx = y * 12 + m - 1, hoy = new Date(), act = hoy.getFullYear() * 12 + hoy.getMonth();
+  $('aFechaMsg').textContent = idx < act ? '⚠️ Esta fecha ya pasó (producto vencido)' : idx > act + 5 ? 'Se guardará y aparecerá en la lista cuando entre a los 6 meses' : '';
+};
+$('aCant').oninput = () => { const cero = $('aCant').value.trim() !== '' && leerCant($('aCant').value) === 0; $('aLote').disabled = cero; $('aProv').disabled = cero; if(cero) $('aLote').value = ''; };
+$('aGuardar').onclick = async () => {
+  if(!catSel) return;
+  const v = $('aFecha').value, cv = $('aCant').value.trim();
+  if(!v){ marcar($('aFecha')); return toast('Elige la fecha de vencimiento', 'err'); }
+  if(cv === '' || isNaN(leerCant(cv))){ marcar($('aCant')); return toast('Cantidad inválida', 'err'); }
+  const cant = leerCant(cv);
+  if(cant > 0 && !$('aLote').value.trim()){ marcar($('aLote')); return toast('Falta el lote', 'err'); }
+  const [y, m] = v.split('-');
+  const btn = $('aGuardar'); btn.disabled = true; btn.textContent = 'Agregando…';
+  try{
+    const r = await apiPost({ action: 'agregar', hoja: sucursal, codigo: catSel.c, nombre: catSel.n, fecha: `${m}/${y}`, cantidad: cant,
+      lote: $('aLote').value.trim().toUpperCase(), proveedor: cant > 0 ? $('aProv').value.trim().toUpperCase() : '', obs: $('aObs').value.trim(),
+      usuario: user.usuario, nombreUsuario: user.nombre, sesion: SESION });
+    if(!r.ok){
+      toast(r.error || 'No se pudo agregar', 'err');
+      if(r.existe && r.pendiente){ $('modalAdd').style.display = 'none'; $('q').value = catSel.c; $('qClear').style.display = 'block'; pintarLista(); }
+      return;
+    }
+    $('modalAdd').style.display = 'none';
+    toast(`✓ ${catSel.c} agregado con vencimiento ${m}/${y}`, 'ok');
+    const pv = $('aProv').value.trim().toUpperCase();
+    if(pv && datos){ datos.proveedores = datos.proveedores || []; if(!datos.proveedores.includes(pv)) datos.proveedores.push(pv); }
+    cargarTodo(false);
+  }catch(e){ toast('Sin conexión: no se pudo agregar', 'err'); }
+  finally{ btn.disabled = false; btn.textContent = 'Agregar'; }
 };
 
 /* ================= CONFIGURACIÓN ================= */

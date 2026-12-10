@@ -405,7 +405,9 @@ async function cargarTodo(fresco){
   const btns = [$('btnRecargar')]; btns.forEach(b => b && (b.textContent = '↻ Actualizando…'));
   if(!datos) $('listaSuc').innerHTML = '<div class="cargando"><div class="spin"></div>Cargando sucursales…</div>';
   try{
-    datos = await apiGet({ action: 'todo', fresh: fresco ? '1' : '0' });
+    // El servidor solo usa su copia si está al día (marcada con la versión del último guardado),
+    // así que no hace falta forzar una lectura completa de la hoja al recargar.
+    datos = await apiGet({ action: 'todo' });
     guardarDatos();
     if(sucursal && sucActual()) abrirSucursal(sucursal, true); else pintarSucursales();
     if(fresco) toast('Datos actualizados', 'ok');

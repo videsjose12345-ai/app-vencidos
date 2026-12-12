@@ -235,15 +235,26 @@
     </section>
 
     <!-- Pendientes -->
+    <section id="pHist" style="display:none">
+      <div class="resumen">
+        <div class="fila"><h3>📋 Productos actualizados</h3></div>
+        <p id="hSub">Elige la sucursal</p>
+      </div>
+      <div class="tabs" id="hSucs"></div>
+      <div class="buscar">
+        <span>🔍</span>
+        <input id="hq" placeholder="Buscar en actualizados" autocomplete="off" autocapitalize="characters">
+        <button id="hqClear" aria-label="Limpiar">✕</button>
+      </div>
+      <div class="info"><span id="hInfo"></span><button id="hRecargar">↻ Recargar</button></div>
+      <div id="hLista"></div>
+    </section>
+
     <section id="pLista" style="display:none">
       <div class="resumen">
         <div class="fila"><h3 id="rSuc"></h3><span class="pct" id="rPct"></span></div>
         <p id="rTxt"></p>
         <div class="barra"><div id="rBar"></div></div>
-      </div>
-      <div class="tabs">
-        <button id="tPend" class="on">⏳ Pendientes<span id="nPend"></span></button>
-        <button id="tAct">✅ Actualizados<span id="nAct"></span></button>
       </div>
       <div class="buscar">
         <span>🔍</span>
@@ -264,6 +275,7 @@
   <ul class="menu">
     <li><button id="mInicio"><span class="em">🏪</span>Sucursales</button></li>
     <li><button id="mRecargar"><span class="em">🔄</span>Recargar datos</button></li>
+    <li><button id="mHist"><span class="em">📋</span>Historial de actualizados</button></li>
     <li><button id="mCfg"><span class="em">⚙️</span>Configuración</button></li>
     <li><button id="mInstalar" style="display:none"><span class="em">📲</span>Instalar app</button></li>
   </ul>
@@ -423,6 +435,7 @@ async function cargarTodo(fresco){
     datos = await apiGet({ action: 'todo' });
     guardarDatos();
     if(sucursal && sucActual()) abrirSucursal(sucursal, true); else pintarSucursales();
+    if($('pHist').style.display === 'block' && fresco) cargarActualizados();
     if(fresco) toast('Datos actualizados', 'ok');
   }catch(e){
     if(!datos) $('listaSuc').innerHTML = `<div class="vacio"><b>⚠️</b>No se pudo conectar<br><small>${esc(e.message)}</small><br><br><button class="btn-gris" onclick="cargarTodo(true)">Reintentar</button></div>`;
@@ -516,6 +529,7 @@ function entrar(recargar = true){
   $('dNombre').textContent = user.nombre;
   // Configuración solo para administradores (ROL = ADMIN en la pestaña USUARIOS)
   $('mCfg').parentElement.style.display = user.rol === 'ADMIN' ? '' : 'none';
+  $('mHist').parentElement.style.display = user.rol === 'ADMIN' ? '' : 'none';
   const pn = user.nombre.split(' ')[0].toLowerCase();
   $('hola').textContent = `Hola, ${pn.charAt(0).toUpperCase() + pn.slice(1)} 👋`;
   irInicio();
@@ -543,6 +557,7 @@ async function actualizarPerfil(){
       user.rol = r.rol || ''; user.sucursales = r.sucursales || []; user.nombre = r.nombre || user.nombre;
       LS.set('vv_user', user, !localStorage.getItem('vv_user'));
       $('mCfg').parentElement.style.display = user.rol === 'ADMIN' ? '' : 'none';
+  $('mHist').parentElement.style.display = user.rol === 'ADMIN' ? '' : 'none';
       if(antes !== JSON.stringify([user.rol, user.sucursales])){ if(sucursal && !puedeVer(sucursal)) irInicio(); else if(!sucursal) pintarSucursales(); }
     }
   }catch(e){}
@@ -555,12 +570,13 @@ $('velo').onclick = () => menu(false);
 $('mInicio').onclick = () => { menu(false); irInicio(); };
 $('mRecargar').onclick = () => { menu(false); cargarTodo(true); };
 $('mCfg').onclick = () => { menu(false); if(user && user.rol === 'ADMIN') abrirCfg(); };
+$('mHist').onclick = () => { menu(false); if(user && user.rol === 'ADMIN') abrirHistorial(); };
 $('mSalir').onclick = () => { menu(false); LS.del('vv_user'); user = null; vista('vLogin'); };
 
 /* ================= SUCURSALES ================= */
 function irInicio(){
   sucursal = '';
-  $('pLista').style.display = 'none'; $('pInicio').style.display = 'block'; $('btnBack').style.display = 'none';
+  $('pLista').style.display = 'none'; $('pHist').style.display = 'none'; $('pInicio').style.display = 'block'; $('btnBack').style.display = 'none';
   $('topSub').textContent = 'Verificación de vencidos';
   pintarSucursales();
 }
@@ -591,52 +607,58 @@ function abrirSucursal(s, refresco){
   const d = sucActual(); if(!d) return irInicio();
   productos = d.productos; total = d.total; pend = d.pendientes; ventanaTxt = d.ventana || datos.ventana || '';
   if(!refresco){
-    $('pInicio').style.display = 'none'; $('pLista').style.display = 'block'; $('btnBack').style.display = 'block';
+    $('pInicio').style.display = 'none'; $('pHist').style.display = 'none'; $('pLista').style.display = 'block'; $('btnBack').style.display = 'block';
     $('rSuc').textContent = `${icono(s)} ${s}`;
     $('topSub').textContent = `Sucursal ${s}`;
     $('q').value = ''; $('qClear').style.display = 'none';
     window.scrollTo(0, 0);
-    actualizados = null; cambiarTab('pend', true);
   }
   pintarResumen(); pintarLista();
-  if(refresco){ if(vistaTab === 'act') cargarActualizados(); else actualizados = null; }
+
 }
 
-/* ===== Pestañas Pendientes / Actualizados ===== */
-let vistaTab = 'pend', actualizados = null, cargandoAct = false;
-function cambiarTab(t, sinPintar){
-  vistaTab = t;
-  $('tPend').classList.toggle('on', t === 'pend'); $('tAct').classList.toggle('on', t === 'act');
-  $('btnAgregar').style.display = t === 'pend' ? '' : 'none';
-  $('q').placeholder = t === 'pend' ? 'Buscar por código o nombre' : 'Buscar en actualizados';
-  if(sinPintar) return;
-  if(t === 'act' && !actualizados) cargarActualizados(); else pintarLista();
+/* ===== Historial de actualizados (solo ADMIN, desde el menú) ===== */
+let histSuc = '', actualizados = null, cargandoAct = false;
+function abrirHistorial(){
+  sucursal = '';
+  $('pInicio').style.display = 'none'; $('pLista').style.display = 'none'; $('pHist').style.display = 'block'; $('btnBack').style.display = 'block';
+  $('topSub').textContent = 'Historial de actualizados';
+  const sucs = (datos && datos.sucursales || []).map(x => x.nombre);
+  if(!histSuc || !sucs.includes(histSuc)) histSuc = sucs[0] || '';
+  $('hSucs').innerHTML = sucs.map(n => `<button data-s="${esc(n)}">${icono(n)} ${esc(n)}</button>`).join('');
+  document.querySelectorAll('#hSucs button').forEach(b => b.onclick = () => { histSuc = b.dataset.s; actualizados = null; marcarSucHist(); cargarActualizados(); });
+  $('hq').value = ''; $('hqClear').style.display = 'none';
+  window.scrollTo(0, 0);
+  marcarSucHist(); actualizados = null; cargarActualizados();
 }
-$('tPend').onclick = () => cambiarTab('pend');
-$('tAct').onclick = () => cambiarTab('act');
+function marcarSucHist(){ document.querySelectorAll('#hSucs button').forEach(b => b.classList.toggle('on', b.dataset.s === histSuc)); }
+$('hq').oninput = () => { $('hqClear').style.display = $('hq').value ? 'block' : 'none'; pintarActualizados(); };
+$('hqClear').onclick = () => { $('hq').value = ''; $('hqClear').style.display = 'none'; pintarActualizados(); };
+$('hRecargar').onclick = () => cargarActualizados();
 async function cargarActualizados(){
-  if(cargandoAct || !sucursal) return;
+  if(cargandoAct || !histSuc) return;
   cargandoAct = true;
-  const suc = sucursal;
-  if(!actualizados) $('lista').innerHTML = '<div class="cargando"><div class="spin"></div>Cargando productos actualizados…</div>';
+  const suc = histSuc;
+  if(!actualizados) $('hLista').innerHTML = '<div class="cargando"><div class="spin"></div>Cargando productos actualizados…</div>';
+  $('hRecargar').textContent = '↻ Actualizando…';
   try{
     const j = await apiGet({ action: 'actualizados', hoja: suc });
-    if(suc !== sucursal) return;
+    if(suc !== histSuc) return;
     const clave = x => { const m = String(x || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(\d{1,2})?:?(\d{2})?:?(\d{2})?/); return m ? `${m[3]}${m[2].padStart(2,'0')}${m[1].padStart(2,'0')}${(m[4]||'0').padStart(2,'0')}${m[5]||'00'}${m[6]||'00'}` : ''; };
     actualizados = j.productos.sort((a, b) => clave(b.cuando).localeCompare(clave(a.cuando)));
-    if(vistaTab === 'act') pintarLista();
-    $('nAct').textContent = actualizados.length;
+    $("hSub").textContent = `${suc} · vencimientos de ${j.ventana || (datos && datos.ventana) || ""}`;
+    pintarActualizados();
   }catch(e){
-    if(vistaTab === 'act' && !actualizados) $('lista').innerHTML = `<div class="vacio"><b>⚠️</b>${esc(e.message)}<br><br><button class="btn-gris" onclick="cargarActualizados()">Reintentar</button></div>`;
-  }finally{ cargandoAct = false; }
+    if(!actualizados) $('hLista').innerHTML = `<div class="vacio"><b>⚠️</b>${esc(e.message)}<br><br><button class="btn-gris" onclick="cargarActualizados()">Reintentar</button></div>`;
+  }finally{ cargandoAct = false; $('hRecargar').textContent = '↻ Recargar'; }
 }
 function pintarActualizados(){
-  const q = norm($('q').value.trim()), l = actualizados || [];
+  const q = norm($('hq').value.trim()), l = actualizados || [];
   const f = q ? l.filter(p => norm(p.codigo).includes(q) || norm(p.nombre).includes(q)) : l;
-  $('infoTxt').textContent = q ? `${f.length} resultado${f.length === 1 ? '' : 's'}` : `${l.length} producto${l.length === 1 ? '' : 's'} actualizado${l.length === 1 ? '' : 's'}`;
-  if(!l.length){ $('lista').innerHTML = '<div class="vacio"><b>📋</b>Todavía no hay productos actualizados en este periodo</div>'; return; }
-  if(!f.length){ $('lista').innerHTML = '<div class="vacio"><b>🔍</b>Sin coincidencias</div>'; return; }
-  $('lista').innerHTML = f.map(p => `<div class="prod hecho"><div class="t">
+  $('hInfo').textContent = q ? `${f.length} resultado${f.length === 1 ? '' : 's'}` : `${l.length} producto${l.length === 1 ? '' : 's'} actualizado${l.length === 1 ? '' : 's'}`;
+  if(!l.length){ $('hLista').innerHTML = '<div class="vacio"><b>📋</b>Todavía no hay productos actualizados en este periodo</div>'; return; }
+  if(!f.length){ $('hLista').innerHTML = '<div class="vacio"><b>🔍</b>Sin coincidencias</div>'; return; }
+  $('hLista').innerHTML = f.map(p => `<div class="prod hecho"><div class="t">
       <div class="cod">${esc(p.codigo)}</div><div class="nom">${esc(p.nombre)}</div>
       <div class="tags"><span class="tag">Vence ${esc(p.fecha)}</span><span class="tag">Cant. ${esc(fmtCant(p.cantidad))}</span>${p.lote ? `<span class="tag">Lote ${esc(p.lote)}</span>` : ''}${p.proveedor ? `<span class="tag">${esc(p.proveedor)}</span>` : ''}</div>
       <div class="quien">✓ ${esc(p.usuario || 'Sin usuario registrado')} ${p.cuando ? `<small>· ${esc(p.cuando)}</small>` : ''}</div>
@@ -653,9 +675,6 @@ function pintarResumen(){
   $('rBar').style.width = pct + '%';
 }
 function pintarLista(){
-  $('nPend').textContent = productos.length;
-  if(!actualizados) $('nAct').textContent = Math.max(0, total - pend);
-  if(vistaTab === 'act') return pintarActualizados();
   const q = norm($('q').value.trim());
   const f = q ? productos.filter(p => norm(p.codigo).includes(q) || norm(p.nombre).includes(q)) : productos;
   $('infoTxt').textContent = q ? `${f.length} resultado${f.length === 1 ? '' : 's'}` : `${productos.length} producto${productos.length === 1 ? '' : 's'} pendiente${productos.length === 1 ? '' : 's'}`;
